@@ -6,3 +6,6 @@ pyotp
 logzero
 websocket-client
 streamlit-autorefresh
+pandas
+plotly
+requests
