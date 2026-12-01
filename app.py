@@ -3,14 +3,15 @@ import numpy as np
 from scipy.stats import norm
 from SmartApi import SmartConnect
 import pyotp
+from streamlit_autorefresh import st_autorefresh
 
 # --- PAGE CONFIG ---
 st.set_page_config(
-    page_title="THE TRADING WAVES - Index & Stock Option Analyzer",
+    page_title="THE TRADING WAVES - Auto Live Analyzer",
     layout="wide"
 )
 
-# --- STOCK & INDEX MASTER DICTIONARY (Token, Strike Step, Lot Size) ---
+# --- STOCK & INDEX MASTER DICTIONARY ---
 SYMBOLS = {
     "Nifty 50": {"token": "99926000", "symbol": "Nifty 50", "step": 50, "lot": 75},
     "Bank Nifty": {"token": "99926009", "symbol": "Nifty Bank", "step": 100, "lot": 30},
@@ -51,47 +52,79 @@ def calculate_greeks(S, K, T, r, sigma, option_type):
         "Vega": round(vega, 2)
     }
 
-# --- SESSION STATE ---
-if 'live_spot' not in st.session_state:
-    st.session_state['live_spot'] = 24200.0
-if 'api_connected' not in st.session_state:
-    st.session_state['api_connected'] = False
-if 'selected_asset' not in st.session_state:
-    st.session_state['selected_asset'] = "Nifty 50"
-
-# --- SIDEBAR: ANGEL ONE SMARTAPI LOGIN ---
-st.sidebar.header("🔌 Angel One SmartAPI Connect")
+# --- SIDEBAR SETTINGS ---
+st.sidebar.header("⚙️ Auto-Live Settings")
 asset_choice = st.sidebar.selectbox("Select Index / Stock", list(SYMBOLS.keys()))
-st.session_state['selected_asset'] = asset_choice
 asset_info = SYMBOLS[asset_choice]
 
-api_key = st.sidebar.text_input("API Key", type="password")
-client_id = st.sidebar.text_input("Client ID")
-pin = st.sidebar.text_input("PIN", type="password")
-totp_secret = st.sidebar.text_input("TOTP Secret Key", type="password")
+auto_refresh = st.sidebar.toggle("🔄 Auto-Refresh Live Data (10s)", value=True)
+if auto_refresh:
+    st_autorefresh(interval=10000, key="live_market_refresh")
 
-if st.sidebar.button("Connect & Fetch Live Price"):
+# --- AUTO LOGIN FROM SECRETS ---
+api_key = st.secrets.get("API_KEY", "")
+client_id = st.secrets.get("CLIENT_ID", "")
+pin = st.secrets.get("PIN", "")
+totp_secret = st.secrets.get("TOTP_SECRET", "")
+
+if 'smart_obj' not in st.session_state:
+    st.session_state['smart_obj'] = None
+if 'market_data' not in st.session_state:
+    st.session_state['market_data'] = {"ltp": 24200.0, "open": 24150.0, "high": 24250.0, "low": 24100.0, "close": 24120.0}
+
+# अपने आप लॉगिन करना (अगर Secrets सेव हैं)
+if st.session_state['smart_obj'] is None and api_key and client_id and pin and totp_secret:
     try:
         obj = SmartConnect(api_key=api_key)
         totp = pyotp.TOTP(totp_secret).now()
         session = obj.generateSession(client_id, pin, totp)
-        
         if session['status']:
-            st.session_state['api_connected'] = True
-            ltp_res = obj.ltpData("NSE", asset_info["symbol"], asset_info["token"])
-            st.session_state['live_spot'] = float(ltp_res['data']['ltp'])
-            st.sidebar.success(f"Connected! {asset_choice}: ₹{st.session_state['live_spot']}")
-        else:
-            st.sidebar.error(f"Login Failed: {session['message']}")
+            st.session_state['smart_obj'] = obj
     except Exception as e:
-        st.sidebar.error(f"Error: {e}")
+        st.sidebar.error(f"Auto-Login Error: {e}")
 
-# --- MAIN HEADER ---
-st.title(f"🌊 THE TRADING WAVES - {asset_choice} Analyzer")
-if st.session_state['api_connected']:
-    st.success(f"🟢 Live Angel One Feed Active | **{asset_choice}** Spot: **₹{st.session_state['live_spot']}** | Lot Size: **{asset_info['lot']}**")
+# अपने आप लाइव डेटा लाना
+if st.session_state['smart_obj'] is not None:
+    try:
+        obj = st.session_state['smart_obj']
+        quote_res = obj.getMarketData("FULL", {"NSE": [asset_info["token"]]})
+        if quote_res['status'] and quote_res['data']['fetched']:
+            q = quote_res['data']['fetched'][0]
+            st.session_state['market_data'] = {
+                "ltp": float(q['ltp']),
+                "open": float(q['open']),
+                "high": float(q['high']),
+                "low": float(q['low']),
+                "close": float(q['close'])
+            }
+        else:
+            ltp_res = obj.ltpData("NSE", asset_info["symbol"], asset_info["token"])
+            st.session_state['market_data']['ltp'] = float(ltp_res['data']['ltp'])
+    except Exception:
+        # सेशन एक्सपायर होने पर रीसेट करें ताकि अगली बार फिर लॉगिन हो जाए
+        st.session_state['smart_obj'] = None
+
+# --- MAIN HEADER & LIVE MARKET BAR ---
+st.title(f"🌊 THE TRADING WAVES - {asset_choice} Auto Analyzer")
+
+if st.session_state['smart_obj'] is not None:
+    st.success(f"🟢 AUTO-LIVE CONNECTED | **{asset_choice}** | Lot Size: **{asset_info['lot']}** | Auto-Refresh: **{'ON (10s)' if auto_refresh else 'OFF'}**")
+else:
+    st.warning("⚠️ Auto-Login के लिए Streamlit Secrets में API_KEY, CLIENT_ID, PIN और TOTP_SECRET सेव करें।")
+
+m_data = st.session_state['market_data']
+net_chg = round(m_data['ltp'] - m_data['close'], 2)
+pct_chg = round((net_chg / m_data['close']) * 100, 2) if m_data['close'] > 0 else 0.0
+
+m1, m2, m3, m4, m5 = st.columns(5)
+m1.metric("Live Spot (LTP)", f"₹{m_data['ltp']}", f"{net_chg} ({pct_chg}%)")
+m2.metric("Day Open", f"₹{m_data['open']}")
+m3.metric("Day High", f"₹{m_data['high']}")
+m4.metric("Day Low", f"₹{m_data['low']}")
+m5.metric("Prev Close", f"₹{m_data['close']}")
 
 # --- SECTION 1: OPEN INTEREST (OI) ANALYZER ---
+st.divider()
 st.header("1. Open Interest (OI) Analyzer")
 col1, col2 = st.columns(2)
 
@@ -112,10 +145,12 @@ st.header(f"2. {asset_choice} Option Strike & IV Simulator")
 c1, c2, c3 = st.columns(3)
 
 step = asset_info["step"]
+spot_price = m_data['ltp']
+default_strike = int(round(spot_price / step) * step)
+
 with c1:
-    spot_price = st.number_input("Spot Price (₹)", value=st.session_state['live_spot'], step=float(step))
-    default_strike = int(round(spot_price / step) * step)
-    strike_price = st.number_input("Select Strike Price", value=default_strike, step=step)
+    st.metric("Auto Live Spot (₹)", f"₹{spot_price}")
+    strike_price = st.number_input("Select ATM/OTM Strike Price", value=default_strike, step=step)
 
 with c2:
     option_type = st.selectbox("Option Type", ["CE (Call)", "PE (Put)"])
@@ -153,16 +188,21 @@ elif call_chg_oi > put_chg_oi and call_chg_oi > 0:
 if call_chg_oi < 0 and put_chg_oi > 0:
     bullish_score += 1
 
+if m_data['ltp'] > m_data['open'] and net_chg > 0:
+    bullish_score += 1
+elif m_data['ltp'] < m_data['open'] and net_chg < 0:
+    bullish_score -= 1
+
 sl_points = round(entry_price * 0.20, 2)
 t1_points = round(entry_price * 0.30, 2)
 t2_points = round(entry_price * 0.50, 2)
 
 if bullish_score >= 3:
-    st.success(f"🚀 **SIGNAL: STRONG BUY {asset_choice} CE (Call)** — डेटा तेज़ी (Bullish) दिखा रहा है।")
-    rec_side = "CE (Call) Buy"
+    st.success(f"🚀 **SIGNAL: STRONG BUY {asset_choice} {default_strike} CE** — OI डेटा और लाइव प्राइस एक्शन तेज़ी (Bullish) दिखा रहे हैं।")
+    rec_side = f"{default_strike} CE Buy"
 elif bullish_score <= -3:
-    st.error(f"📉 **SIGNAL: STRONG BUY {asset_choice} PE (Put)** — डेटा मंदी (Bearish) दिखा रहा है।")
-    rec_side = "PE (Put) Buy"
+    st.error(f"📉 **SIGNAL: STRONG BUY {asset_choice} {default_strike} PE** — OI डेटा और लाइव प्राइस एक्शन मंदी (Bearish) दिखा रहे हैं।")
+    rec_side = f"{default_strike} PE Buy"
 else:
     st.warning("⚖️ **SIGNAL: NO CLEAR TREND (Sideways / Wait)** — डेटा न्यूट्रल है, ब्रेकआउट का इंतज़ार करें।")
     rec_side = "Wait / No Trade"
@@ -173,7 +213,6 @@ t_col2.metric("Entry Premium", f"₹{round(entry_price, 2)}")
 t_col3.metric("Stop Loss (SL)", f"₹{round(max(0.5, entry_price - sl_points), 2)}", f"-₹{sl_points}")
 t_col4.metric("Target 1 / Target 2", f"₹{round(entry_price + t1_points, 2)} / ₹{round(entry_price + t2_points, 2)}", f"+₹{t1_points} / +₹{t2_points}")
 
-# एक लॉट में संभावित लाभ/हानि
 lot = asset_info["lot"]
 st.info(f"💼 **1 Lot ({lot} Qty) Risk/Reward:** अधिकतम जोखिम (SL): **₹{round(sl_points * lot, 2)}** | Target 1 लाभ: **₹{round(t1_points * lot, 2)}** | Target 2 लाभ: **₹{round(t2_points * lot, 2)}**")
 
