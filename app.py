@@ -2,11 +2,17 @@ import streamlit as st
 import numpy as np
 from scipy.stats import norm
 
-st.set_page_config(page_title="Option Chain & Greeks Analytics Tool", layout="wide")
+# --- AAPKI UPLOAD KI GAYI LOGO PHOTO KA EXACT LINK ---
+LOGO_URL = "https://githubusercontent.com"
 
-# --- APNA SECRET PRO PASSWORD YAHAN SET KAREIN ---
+st.set_page_config(
+    page_title="THE TRADING WAVES - Option Analytics",
+    page_icon=LOGO_URL,
+    layout="wide"
+)
+
 PRO_ACCESS_CODE = "PRO2026"
-PAYMENT_LINK = "https://rzp.io"  # Yahan apna Razorpay / Cosmofeed link dalein
+PAYMENT_LINK = "https://rzp.io"
 
 def calculate_greeks(S, K, T, r, sigma, option_type="CE"):
     if T <= 0 or sigma <= 0:
@@ -28,10 +34,15 @@ def calculate_greeks(S, K, T, r, sigma, option_type="CE"):
         "Vega": round(vega, 2)
     }
 
-st.title("Option Chain, Greeks & Technical Confluence Calculator")
+col_logo, col_title = st.columns([1, 4])
+with col_logo:
+    st.image(LOGO_URL, width=110)
+with col_title:
+    st.title("THE TRADING WAVES")
+    st.caption("Intraday & Swing Special • Option Chain, Greeks & Technical Confluence Calculator")
+
 st.info("Educational & Analytical Tool: Yeh tool sirf mathematical calculations aur Option Greeks samajhne ke liye hai. Koi Buy/Sell tips nahi di jati.")
 
-# --- PRO ACCESS UNLOCK BOX ---
 with st.expander("Unlock PRO Features (Option Greeks & Risk-Reward Simulator)", expanded=True):
     user_code = st.text_input("Enter Pro Access Code (Payment ke baad mila code dalein):", type="password")
     is_pro = (user_code.strip() == PRO_ACCESS_CODE)
@@ -41,6 +52,7 @@ with st.expander("Unlock PRO Features (Option Greeks & Risk-Reward Simulator)", 
         st.write(f"Free Version Active: Basic OI & Technical check free hai. Full Greeks & Simulator ke liye Pro Code lein: [Get Pro Access]({PAYMENT_LINK})")
 
 with st.sidebar:
+    st.image(LOGO_URL, width=90)
     st.header("1. Market & Expiry Setup")
     asset_type = st.radio("Segment", ["INDEX", "F&O STOCK"])
     days_to_expiry = st.number_input("Days to Expiry", min_value=0, max_value=30, value=4 if asset_type == "INDEX" else 12)
@@ -74,7 +86,6 @@ with col2:
 if st.button("Calculate Analysis", use_container_width=True):
     st.divider()
     
-    # --- FREE SECTION (Sabko Dikhega) ---
     above_count = sum([spot_price > vwap, spot_price > ema21, spot_price > ema50, spot_price > ema200])
     if above_count == 4:
         tech_status = "Price VWAP aur sabhi EMAs (21, 50, 200) ke upar hai (Bullish Alignment)."
@@ -95,7 +106,6 @@ if st.button("Calculate Analysis", use_container_width=True):
     st.write(f"**Technical Indicator Status:** {tech_status}")
     st.write(f"**Option Chain OI Status:** {oi_status}")
 
-    # --- PRO SECTION (Sirf Code Dalne Par Khulega) ---
     if is_pro:
         opt_code = "CE" if "CE" in option_side else "PE"
         T = max(days_to_expiry, 0.5) / 365.0
@@ -124,4 +134,4 @@ if st.button("Calculate Analysis", use_container_width=True):
         st.info("Educational Note: F&O Stocks expiry ke aakhiri 4 dinon mein physical settlement ke niyamon ke antargat aate hain.")
 
 st.divider()
-st.caption("Disclaimer: Yeh software sirf educational calculations aur scenario simulation pradan karta hai. Koi bhi trade lene se pehle apne SEBI-registered financial advisor se salah lein.")
+st.caption("© THE TRADING WAVES • Disclaimer: Yeh software sirf educational calculations aur scenario simulation pradan karta hai. Koi bhi trade lene se pehle apne SEBI-registered financial advisor se salah lein.")
