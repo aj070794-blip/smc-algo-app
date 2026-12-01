@@ -2,7 +2,7 @@ import streamlit as st
 import numpy as np
 from scipy.stats import norm
 
-# --- AAPKI UPLOAD KI GAYI LOGO PHOTO KA EXACT LINK ---
+# --- LOGO LINK ---
 LOGO_URL = "https://githubusercontent.com"
 
 st.set_page_config(
@@ -11,6 +11,7 @@ st.set_page_config(
     layout="wide"
 )
 
+# --- PRO ACCESS SETTINGS ---
 PRO_ACCESS_CODE = "PRO2026"
 PAYMENT_LINK = "https://rzp.io"
 
@@ -34,6 +35,7 @@ def calculate_greeks(S, K, T, r, sigma, option_type="CE"):
         "Vega": round(vega, 2)
     }
 
+# --- HEADER & LOGO ---
 col_logo, col_title = st.columns([1, 4])
 with col_logo:
     st.image(LOGO_URL, width=110)
@@ -43,6 +45,7 @@ with col_title:
 
 st.info("Educational & Analytical Tool: Yeh tool sirf mathematical calculations aur Option Greeks samajhne ke liye hai. Koi Buy/Sell tips nahi di jati.")
 
+# --- PRO UNLOCK SECTION ---
 with st.expander("Unlock PRO Features (Option Greeks & Risk-Reward Simulator)", expanded=True):
     user_code = st.text_input("Enter Pro Access Code (Payment ke baad mila code dalein):", type="password")
     is_pro = (user_code.strip() == PRO_ACCESS_CODE)
@@ -51,6 +54,7 @@ with st.expander("Unlock PRO Features (Option Greeks & Risk-Reward Simulator)", 
     else:
         st.write(f"Free Version Active: Basic OI & Technical check free hai. Full Greeks & Simulator ke liye Pro Code lein: [Get Pro Access]({PAYMENT_LINK})")
 
+# --- SIDEBAR INPUTS ---
 with st.sidebar:
     st.image(LOGO_URL, width=90)
     st.header("1. Market & Expiry Setup")
@@ -60,6 +64,7 @@ with st.sidebar:
 
     st.header("2. Price & Technical Levels")
     spot_price = st.number_input("Spot Price", value=24200.0 if asset_type == "INDEX" else 1300.0, step=5.0)
+    prev_close = st.number_input("Previous Candle / Day Close", value=spot_price - 25)
     vwap = st.number_input("VWAP", value=spot_price - 15)
     ema21 = st.number_input("EMA 21", value=spot_price - 10)
     ema50 = st.number_input("EMA 50", value=spot_price - 30)
@@ -69,9 +74,10 @@ with st.sidebar:
     user_entry = st.number_input("Hypothetical Spot Entry", value=spot_price)
     user_sl = st.number_input("Hypothetical Spot Invalidation (SL)", value=spot_price - 40)
 
+# --- MAIN PANEL INPUTS ---
 col1, col2 = st.columns(2)
 with col1:
-    st.subheader("Open Interest (OI) Analyzer")
+    st.subheader("Open Interest (OI) & 4-Condition Analyzer")
     ce_oi = st.number_input("Call OI (Key Resistance)", value=1500000)
     ce_chg_oi = st.number_input("Call Change in OI", value=-120000)
     pe_oi = st.number_input("Put OI (Key Support)", value=2100000)
@@ -83,9 +89,11 @@ with col2:
     option_side = st.selectbox("Option Type", ["CE (Call)", "PE (Put)"])
     iv_percent = st.number_input("Implied Volatility (IV %)", value=14.5, step=0.5)
 
+# --- CALCULATION ENGINE ---
 if st.button("Calculate Analysis", use_container_width=True):
     st.divider()
     
+    # 1. Technical Alignment
     above_count = sum([spot_price > vwap, spot_price > ema21, spot_price > ema50, spot_price > ema200])
     if above_count == 4:
         tech_status = "Price VWAP aur sabhi EMAs (21, 50, 200) ke upar hai (Bullish Alignment)."
@@ -94,18 +102,25 @@ if st.button("Calculate Analysis", use_container_width=True):
     else:
         tech_status = f"Mixed Technicals: Price {above_count}/4 indicators (VWAP/EMAs) ke upar hai."
 
+    # 2. 4-Condition OI Buildup & PCR
     pcr = round(pe_oi / ce_oi, 2) if ce_oi > 0 else 0
-    if pe_chg_oi > ce_chg_oi and pe_oi > ce_oi:
-        oi_status = f"Put Writing / Support Dominance (PCR: {pcr})"
-    elif ce_chg_oi > pe_chg_oi and ce_oi > pe_oi:
-        oi_status = f"Call Writing / Resistance Dominance (PCR: {pcr})"
+    price_up = spot_price > prev_close
+    if price_up and pe_chg_oi > 0 and ce_chg_oi <= 0:
+        oi_status = f"Long Buildup + Short Covering (Bullish Support | PCR: {pcr})"
+    elif price_up and ce_chg_oi < 0:
+        oi_status = f"Short Covering (Fast Bullish Move | PCR: {pcr})"
+    elif not price_up and ce_chg_oi > 0 and pe_chg_oi <= 0:
+        oi_status = f"Short Buildup (Bearish Resistance | PCR: {pcr})"
+    elif not price_up and pe_chg_oi < 0:
+        oi_status = f"Long Unwinding (Bearish Exit | PCR: {pcr})"
     else:
         oi_status = f"Balanced / Neutral OI Activity (PCR: {pcr})"
 
     st.subheader("Free Analytical Summary")
     st.write(f"**Technical Indicator Status:** {tech_status}")
-    st.write(f"**Option Chain OI Status:** {oi_status}")
+    st.write(f"**Option Chain 4-Condition OI:** {oi_status}")
 
+    # 3. PRO Section
     if is_pro:
         opt_code = "CE" if "CE" in option_side else "PE"
         T = max(days_to_expiry, 0.5) / 365.0
@@ -128,7 +143,7 @@ if st.button("Calculate Analysis", use_container_width=True):
         r2.metric("Est. Premium Change at SL", f"-₹{est_premium_risk}")
         r3.metric("Est. Premium Change at 1:2 R:R", f"+₹{est_reward_2x}")
     else:
-        st.warning("Option Greeks (Delta, Theta, Gamma, Vega) aur Risk-to-Reward Simulator dekhne ke liye upar PRO Access Code dalein.")
+        st.warning("Option Greeks (Delta, Theta, Gamma, Vega) aur Risk-to-Reward Simulator dekhne ke liye upar PRO Access Code (PRO2026) dalein.")
 
     if asset_type == "F&O STOCK" and days_to_expiry <= 4:
         st.info("Educational Note: F&O Stocks expiry ke aakhiri 4 dinon mein physical settlement ke niyamon ke antargat aate hain.")
