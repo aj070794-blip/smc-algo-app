@@ -1,6 +1,7 @@
 streamlit
-smartapi-python
-pyotp
 numpy
 scipy
-requests
+smartapi-python
+pyotp
+logzero
+websocket-client
