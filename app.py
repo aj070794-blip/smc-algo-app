@@ -4,6 +4,10 @@ from scipy.stats import norm
 
 st.set_page_config(page_title="Option Chain & Greeks Analytics Tool", layout="wide")
 
+# --- APNA SECRET PRO PASSWORD YAHAN SET KAREIN ---
+PRO_ACCESS_CODE = "PRO2026"
+PAYMENT_LINK = "https://rzp.io"  # Yahan apna Razorpay / Cosmofeed link dalein
+
 def calculate_greeks(S, K, T, r, sigma, option_type="CE"):
     if T <= 0 or sigma <= 0:
         return {"Delta": 0.0, "Theta": 0.0, "Gamma": 0.0, "Vega": 0.0}
@@ -26,6 +30,15 @@ def calculate_greeks(S, K, T, r, sigma, option_type="CE"):
 
 st.title("Option Chain, Greeks & Technical Confluence Calculator")
 st.info("Educational & Analytical Tool: Yeh tool sirf mathematical calculations aur Option Greeks samajhne ke liye hai. Koi Buy/Sell tips nahi di jati.")
+
+# --- PRO ACCESS UNLOCK BOX ---
+with st.expander("Unlock PRO Features (Option Greeks & Risk-Reward Simulator)", expanded=True):
+    user_code = st.text_input("Enter Pro Access Code (Payment ke baad mila code dalein):", type="password")
+    is_pro = (user_code.strip() == PRO_ACCESS_CODE)
+    if is_pro:
+        st.success("PRO Version Unlocked! Sabhi features active hain.")
+    else:
+        st.write(f"Free Version Active: Basic OI & Technical check free hai. Full Greeks & Simulator ke liye Pro Code lein: [Get Pro Access]({PAYMENT_LINK})")
 
 with st.sidebar:
     st.header("1. Market & Expiry Setup")
@@ -51,17 +64,17 @@ with col1:
     ce_chg_oi = st.number_input("Call Change in OI", value=-120000)
     pe_oi = st.number_input("Put OI (Key Support)", value=2100000)
     pe_chg_oi = st.number_input("Put Change in OI", value=450000)
-    opt_volume = st.number_input("Strike Volume", value=15000 if asset_type == "INDEX" else 1200)
 
 with col2:
     st.subheader("Option Strike & IV Simulator")
     custom_strike = st.number_input("Select Strike Price to Analyze", value=round(spot_price / strike_step) * strike_step, step=strike_step)
     option_side = st.selectbox("Option Type", ["CE (Call)", "PE (Put)"])
     iv_percent = st.number_input("Implied Volatility (IV %)", value=14.5, step=0.5)
-    option_ltp = st.number_input("Current Option Premium (₹)", value=145.0 if asset_type == "INDEX" else 32.0)
 
-if st.button("Calculate Greeks, OI Sentiment & Risk-Reward", use_container_width=True):
+if st.button("Calculate Analysis", use_container_width=True):
     st.divider()
+    
+    # --- FREE SECTION (Sabko Dikhega) ---
     above_count = sum([spot_price > vwap, spot_price > ema21, spot_price > ema50, spot_price > ema200])
     if above_count == 4:
         tech_status = "Price VWAP aur sabhi EMAs (21, 50, 200) ke upar hai (Bullish Alignment)."
@@ -78,33 +91,37 @@ if st.button("Calculate Greeks, OI Sentiment & Risk-Reward", use_container_width
     else:
         oi_status = f"Balanced / Neutral OI Activity (PCR: {pcr})"
 
-    opt_code = "CE" if "CE" in option_side else "PE"
-    T = max(days_to_expiry, 0.5) / 365.0
-    greeks = calculate_greeks(spot_price, custom_strike, T, 0.07, iv_percent / 100, opt_code)
-    
-    spot_risk = abs(user_entry - user_sl)
-    est_premium_risk = round(spot_risk * abs(greeks["Delta"]), 2)
-    est_reward_2x = round(est_premium_risk * 2, 2)
-
-    st.subheader("Analytical Summary")
+    st.subheader("Free Analytical Summary")
     st.write(f"**Technical Indicator Status:** {tech_status}")
     st.write(f"**Option Chain OI Status:** {oi_status}")
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Delta (Δ)", greeks["Delta"])
-    c2.metric("Theta / Day (Θ)", f"₹{greeks['Theta']}")
-    c3.metric("Gamma (Γ)", greeks["Gamma"])
-    c4.metric("Vega (ν)", f"₹{greeks['Vega']}")
+    # --- PRO SECTION (Sirf Code Dalne Par Khulega) ---
+    if is_pro:
+        opt_code = "CE" if "CE" in option_side else "PE"
+        T = max(days_to_expiry, 0.5) / 365.0
+        greeks = calculate_greeks(spot_price, custom_strike, T, 0.07, iv_percent / 100, opt_code)
+        
+        spot_risk = abs(user_entry - user_sl)
+        est_premium_risk = round(spot_risk * abs(greeks["Delta"]), 2)
+        est_reward_2x = round(est_premium_risk * 2, 2)
 
-    st.subheader("Risk-to-Reward Simulator (Based on Your Inputs)")
-    r1, r2, r3 = st.columns(3)
-    r1.metric("Spot Risk Points", f"{spot_risk} pts")
-    r2.metric("Est. Premium Change at SL", f"-₹{est_premium_risk}")
-    r3.metric("Est. Premium Change at 1:2 R:R", f"+₹{est_reward_2x}")
+        st.subheader("PRO: Option Greeks Analysis")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Delta (Δ)", greeks["Delta"])
+        c2.metric("Theta / Day (Θ)", f"₹{greeks['Theta']}")
+        c3.metric("Gamma (Γ)", greeks["Gamma"])
+        c4.metric("Vega (ν)", f"₹{greeks['Vega']}")
+
+        st.subheader("PRO: Risk-to-Reward Simulator")
+        r1, r2, r3 = st.columns(3)
+        r1.metric("Spot Risk Points", f"{spot_risk} pts")
+        r2.metric("Est. Premium Change at SL", f"-₹{est_premium_risk}")
+        r3.metric("Est. Premium Change at 1:2 R:R", f"+₹{est_reward_2x}")
+    else:
+        st.warning("Option Greeks (Delta, Theta, Gamma, Vega) aur Risk-to-Reward Simulator dekhne ke liye upar PRO Access Code dalein.")
 
     if asset_type == "F&O STOCK" and days_to_expiry <= 4:
-        st.warning("Educational Note: F&O Stocks expiry ke aakhiri 4 dinon mein physical settlement ke niyamon ke antargat aate hain.")
+        st.info("Educational Note: F&O Stocks expiry ke aakhiri 4 dinon mein physical settlement ke niyamon ke antargat aate hain.")
 
 st.divider()
 st.caption("Disclaimer: Yeh software sirf educational calculations aur scenario simulation pradan karta hai. Koi bhi trade lene se pehle apne SEBI-registered financial advisor se salah lein.")
-
