@@ -1,28 +1,80 @@
 import streamlit as st
 import numpy as np
+import pandas as pd
 from scipy.stats import norm
 from SmartApi import SmartConnect
 import pyotp
 from streamlit_autorefresh import st_autorefresh
+import plotly.graph_objects as go
+from datetime import datetime, timedelta
+import requests
 
 # --- PAGE CONFIG ---
 st.set_page_config(
-    page_title="THE TRADING WAVES - Auto Live Analyzer",
+    page_title="THE TRADING WAVES - All NSE Stock & SMC Analyzer",
     layout="wide"
 )
 
-# --- STOCK & INDEX MASTER DICTIONARY ---
-SYMBOLS = {
-    "Nifty 50": {"token": "99926000", "symbol": "Nifty 50", "step": 50, "lot": 75},
-    "Bank Nifty": {"token": "99926009", "symbol": "Nifty Bank", "step": 100, "lot": 30},
-    "Reliance": {"token": "2885", "symbol": "RELIANCE-EQ", "step": 20, "lot": 250},
-    "HDFC Bank": {"token": "1333", "symbol": "HDFCBANK-EQ", "step": 10, "lot": 550},
-    "ICICI Bank": {"token": "4963", "symbol": "ICICIBANK-EQ", "step": 10, "lot": 700},
-    "SBI": {"token": "3045", "symbol": "SBIN-EQ", "step": 5, "lot": 750},
-    "TCS": {"token": "11536", "symbol": "TCS-EQ", "step": 50, "lot": 175},
-    "Infosys": {"token": "1594", "symbol": "INFY-EQ", "step": 20, "lot": 400},
-    "Tata Motors": {"token": "3456", "symbol": "TATAMOTORS-EQ", "step": 10, "lot": 550},
-}
+# --- LOAD ALL ANGEL ONE NSE STOCKS & INDICES (CACHED FOR 24 HOURS) ---
+@st.cache_data(ttl=86400)
+def load_all_nse_instruments():
+    url = "https://angelbroking.com"
+    try:
+        res = requests.get(url, timeout=15)
+        data = res.json()
+        df = pd.DataFrame(data)
+        
+        nse_df = df[
+            ((df['exch_seg'] == 'NSE') & (df['symbol'].str.endswith('-EQ', na=False))) |
+            ((df['exch_seg'] == 'NSE') & (df['instrumenttype'] == 'AMXIDX'))
+        ].copy()
+        
+        instruments = {}
+        # सही लॉट साइज के साथ मुख्य इंडेक्स
+        priority = {
+            "Nifty 50": {"token": "99926000", "symbol": "Nifty 50", "lot": 65},
+            "Nifty Bank": {"token": "99926009", "symbol": "Nifty Bank", "lot": 30},
+            "Nifty Fin Service": {"token": "99926037", "symbol": "Nifty Fin Service", "lot": 60},
+            "INDIA VIX": {"token": "99926017", "symbol": "INDIA VIX", "lot": 1},
+        }
+        instruments.update(priority)
+        
+        for _, row in nse_df.iterrows():
+            clean_name = row['symbol'].replace('-EQ', '')
+            display_label = f"{clean_name} ({row['name']})" if row['name'] and row['name'] != clean_name else clean_name
+            if display_label not in instruments:
+                lot_val = int(row['lotsize']) if str(row['lotsize']).isdigit() and int(row['lotsize']) > 0 else 1
+                instruments[display_label] = {
+                    "token": str(row['token']),
+                    "symbol": str(row['symbol']),
+                    "lot": lot_val
+                }
+        return instruments
+    except Exception:
+        return {
+            "Nifty 50": {"token": "99926000", "symbol": "Nifty 50", "lot": 65},
+            "Nifty Bank": {"token": "99926009", "symbol": "Nifty Bank", "lot": 30},
+            "RELIANCE (Reliance Industries)": {"token": "2885", "symbol": "RELIANCE-EQ", "lot": 250},
+            "HDFCBANK (HDFC Bank)": {"token": "1333", "symbol": "HDFCBANK-EQ", "lot": 550},
+            "SBIN (State Bank of India)": {"token": "3045", "symbol": "SBIN-EQ", "lot": 750},
+            "TCS (Tata Consultancy)": {"token": "11536", "symbol": "TCS-EQ", "lot": 175},
+        }
+
+def get_auto_step(price, symbol_name):
+    if "Bank" in symbol_name:
+        return 100
+    if "Nifty" in symbol_name:
+        return 50
+    if price >= 2000:
+        return 50
+    elif price >= 1000:
+        return 20
+    elif price >= 400:
+        return 10
+    elif price >= 100:
+        return 5
+    else:
+        return 1
 
 # --- GREEKS & PRICING FUNCTION ---
 def calculate_greeks(S, K, T, r, sigma, option_type):
@@ -52,11 +104,22 @@ def calculate_greeks(S, K, T, r, sigma, option_type):
         "Vega": round(vega, 2)
     }
 
+# --- LOAD ALL INSTRUMENTS ---
+with st.spinner("NSE के सभी स्टॉक्स और इंडेक्स लोड हो रहे हैं..."):
+    SYMBOLS = load_all_nse_instruments()
+
 # --- SIDEBAR SETTINGS ---
-st.sidebar.header("⚙️ Auto-Live Settings")
-asset_choice = st.sidebar.selectbox("Select Index / Stock", list(SYMBOLS.keys()))
+st.sidebar.header("🔍 Search Any NSE Stock / Index")
+st.sidebar.caption(f"कुल उपलब्ध स्टॉक्स व इंडेक्स: **{len(SYMBOLS)}**")
+
+asset_choice = st.sidebar.selectbox(
+    "Type Stock Name (e.g. ZOMATO, ADANIENT, SBIN)",
+    options=list(SYMBOLS.keys()),
+    index=0
+)
 asset_info = SYMBOLS[asset_choice]
 
+timeframe = st.sidebar.selectbox("Chart Timeframe", ["FIFTEEN_MINUTE", "FIVE_MINUTE", "ONE_HOUR"], index=0)
 auto_refresh = st.sidebar.toggle("🔄 Auto-Refresh Live Data (10s)", value=True)
 if auto_refresh:
     st_autorefresh(interval=10000, key="live_market_refresh")
@@ -70,9 +133,8 @@ totp_secret = st.secrets.get("TOTP_SECRET", "")
 if 'smart_obj' not in st.session_state:
     st.session_state['smart_obj'] = None
 if 'market_data' not in st.session_state:
-    st.session_state['market_data'] = {"ltp": 24200.0, "open": 24150.0, "high": 24250.0, "low": 24100.0, "close": 24120.0}
+    st.session_state['market_data'] = {"ltp": 25893.25, "open": 26032.95, "high": 26077.15, "low": 25864.35, "close": 26150.55}
 
-# अपने आप लॉगिन करना (अगर Secrets सेव हैं)
 if st.session_state['smart_obj'] is None and api_key and client_id and pin and totp_secret:
     try:
         obj = SmartConnect(api_key=api_key)
@@ -83,7 +145,11 @@ if st.session_state['smart_obj'] is None and api_key and client_id and pin and t
     except Exception as e:
         st.sidebar.error(f"Auto-Login Error: {e}")
 
-# अपने आप लाइव डेटा लाना
+df_candles = pd.DataFrame()
+smc_resistance = None
+smc_support = None
+smc_structure = "Neutral"
+
 if st.session_state['smart_obj'] is not None:
     try:
         obj = st.session_state['smart_obj']
@@ -97,20 +163,39 @@ if st.session_state['smart_obj'] is not None:
                 "low": float(q['low']),
                 "close": float(q['close'])
             }
-        else:
-            ltp_res = obj.ltpData("NSE", asset_info["symbol"], asset_info["token"])
-            st.session_state['market_data']['ltp'] = float(ltp_res['data']['ltp'])
+
+        to_date = datetime.now()
+        from_date = to_date - timedelta(days=5)
+        hist_params = {
+            "exchange": "NSE",
+            "symboltoken": asset_info["token"],
+            "interval": timeframe,
+            "fromdate": from_date.strftime("%Y-%m-%d 09:15"),
+            "todate": to_date.strftime("%Y-%m-%d %H:%M")
+        }
+        hist_res = obj.getCandleData(hist_params)
+        if hist_res['status'] and hist_res['data']:
+            df_candles = pd.DataFrame(hist_res['data'], columns=["Time", "Open", "High", "Low", "Close", "Volume"])
+            df_candles["Time"] = pd.to_datetime(df_candles["Time"])
+            
+            recent_df = df_candles.tail(40)
+            smc_resistance = round(recent_df["High"].max(), 2)
+            smc_support = round(recent_df["Low"].min(), 2)
+            
+            last_close = df_candles["Close"].iloc[-1]
+            mid_point = (smc_resistance + smc_support) / 2
+            if last_close > mid_point:
+                smc_structure = "Bullish BOS (Premium Zone)"
+            else:
+                smc_structure = "Bearish CHoCH (Discount Zone)"
     except Exception:
-        # सेशन एक्सपायर होने पर रीसेट करें ताकि अगली बार फिर लॉगिन हो जाए
         st.session_state['smart_obj'] = None
 
 # --- MAIN HEADER & LIVE MARKET BAR ---
-st.title(f"🌊 THE TRADING WAVES - {asset_choice} Auto Analyzer")
+st.title(f"🌊 THE TRADING WAVES - {asset_choice}")
 
 if st.session_state['smart_obj'] is not None:
-    st.success(f"🟢 AUTO-LIVE CONNECTED | **{asset_choice}** | Lot Size: **{asset_info['lot']}** | Auto-Refresh: **{'ON (10s)' if auto_refresh else 'OFF'}**")
-else:
-    st.warning("⚠️ Auto-Login के लिए Streamlit Secrets में API_KEY, CLIENT_ID, PIN और TOTP_SECRET सेव करें।")
+    st.success(f"🟢 AUTO-LIVE CONNECTED | Lot Size: **{asset_info['lot']}** | Auto-Refresh: **{'ON (10s)' if auto_refresh else 'OFF'}**")
 
 m_data = st.session_state['market_data']
 net_chg = round(m_data['ltp'] - m_data['close'], 2)
@@ -123,97 +208,45 @@ m3.metric("Day High", f"₹{m_data['high']}")
 m4.metric("Day Low", f"₹{m_data['low']}")
 m5.metric("Prev Close", f"₹{m_data['close']}")
 
-# --- SECTION 1: OPEN INTEREST (OI) ANALYZER ---
-st.divider()
-st.header("1. Open Interest (OI) Analyzer")
-col1, col2 = st.columns(2)
-
-with col1:
-    call_oi = st.number_input("Call OI (Key Resistance)", value=1500000, step=50000)
-    call_chg_oi = st.number_input("Call Change in OI", value=-120000, step=10000)
-    volume = st.number_input("Strike Volume", value=15000, step=1000)
-
-with col2:
-    put_oi = st.number_input("Put OI (Key Support)", value=2100000, step=50000)
-    put_chg_oi = st.number_input("Put Change in OI", value=450000, step=10000)
-    pcr = round(put_oi / call_oi, 2) if call_oi > 0 else 0.0
-    st.metric("Put-Call Ratio (PCR)", pcr)
-
-# --- SECTION 2: OPTION STRIKE & IV SIMULATOR ---
-st.divider()
-st.header(f"2. {asset_choice} Option Strike & IV Simulator")
-c1, c2, c3 = st.columns(3)
-
-step = asset_info["step"]
+# --- DEFAULT CALCULATION VALUES FOR TOP SIGNAL ---
 spot_price = m_data['ltp']
+step = get_auto_step(spot_price, asset_choice)
 default_strike = int(round(spot_price / step) * step)
 
-with c1:
-    st.metric("Auto Live Spot (₹)", f"₹{spot_price}")
-    strike_price = st.number_input("Select ATM/OTM Strike Price", value=default_strike, step=step)
-
-with c2:
-    option_type = st.selectbox("Option Type", ["CE (Call)", "PE (Put)"])
-    iv_percent = st.slider("Implied Volatility (IV %)", 5.0, 90.0, 18.0, 0.5)
-
-with c3:
-    dte = st.slider("Days to Expiry", 1, 30, 5)
-    current_premium = st.number_input("Current Option Market Price (₹) [Optional]", value=0.0, step=1.0)
-
-greeks = calculate_greeks(spot_price, strike_price, dte / 365.0, 0.07, iv_percent / 100.0, option_type)
-entry_price = current_premium if current_premium > 0 else greeks["Price"]
-
-g1, g2, g3, g4, g5 = st.columns(5)
-g1.metric("Fair Value (₹)", f"₹{greeks['Price']}")
-g2.metric("Delta", greeks["Delta"])
-g3.metric("Theta", greeks["Theta"])
-g4.metric("Gamma", greeks["Gamma"])
-g5.metric("Vega", greeks["Vega"])
-
-# --- SECTION 3: AUTO BUY / SELL & TARGET ENGINE ---
+# --- SECTION 1 (TOP): AUTO BUY / SELL & TARGET ENGINE ---
 st.divider()
-st.header(f"3. 🎯 {asset_choice} Auto Trade Setup & Target Levels")
+st.header(f"🎯 1. {asset_choice} Live Buy / Sell Signal & Targets")
+
+# डिफ़ॉल्ट OI और Live Price Action के आधार पर तुरंत सिग्नल
+if 'call_oi_val' not in st.session_state:
+    st.session_state['call_oi_val'] = 1500000
+if 'put_oi_val' not in st.session_state:
+    st.session_state['put_oi_val'] = 2100000
+if 'call_chg_val' not in st.session_state:
+    st.session_state['call_chg_val'] = -120000
+if 'put_chg_val' not in st.session_state:
+    st.session_state['put_chg_val'] = 450000
+
+pcr_live = round(st.session_state['put_oi_val'] / st.session_state['call_oi_val'], 2) if st.session_state['call_oi_val'] > 0 else 0.0
 
 bullish_score = 0
-if pcr >= 1.15:
+if pcr_live >= 1.15:
     bullish_score += 2
-elif pcr <= 0.85:
+elif pcr_live <= 0.85:
     bullish_score -= 2
 
-if put_chg_oi > call_chg_oi and put_chg_oi > 0:
+if st.session_state['put_chg_val'] > st.session_state['call_chg_val'] and st.session_state['put_chg_val'] > 0:
     bullish_score += 2
-elif call_chg_oi > put_chg_oi and call_chg_oi > 0:
+elif st.session_state['call_chg_val'] > st.session_state['put_chg_val'] and st.session_state['call_chg_val'] > 0:
     bullish_score -= 2
-
-if call_chg_oi < 0 and put_chg_oi > 0:
-    bullish_score += 1
 
 if m_data['ltp'] > m_data['open'] and net_chg > 0:
     bullish_score += 1
 elif m_data['ltp'] < m_data['open'] and net_chg < 0:
     bullish_score -= 1
 
+# ATM ऑप्शन का फेयर प्रीमियम निकालना
+atm_greeks = calculate_greeks(spot_price, default_strike, 5 / 365.0, 0.07, 0.18, "CE (Call)" if bullish_score >= 0 else "PE (Put)")
+entry_price = atm_greeks["Price"] if atm_greeks["Price"] > 0 else 150.0
+
 sl_points = round(entry_price * 0.20, 2)
-t1_points = round(entry_price * 0.30, 2)
-t2_points = round(entry_price * 0.50, 2)
-
-if bullish_score >= 3:
-    st.success(f"🚀 **SIGNAL: STRONG BUY {asset_choice} {default_strike} CE** — OI डेटा और लाइव प्राइस एक्शन तेज़ी (Bullish) दिखा रहे हैं।")
-    rec_side = f"{default_strike} CE Buy"
-elif bullish_score <= -3:
-    st.error(f"📉 **SIGNAL: STRONG BUY {asset_choice} {default_strike} PE** — OI डेटा और लाइव प्राइस एक्शन मंदी (Bearish) दिखा रहे हैं।")
-    rec_side = f"{default_strike} PE Buy"
-else:
-    st.warning("⚖️ **SIGNAL: NO CLEAR TREND (Sideways / Wait)** — डेटा न्यूट्रल है, ब्रेकआउट का इंतज़ार करें।")
-    rec_side = "Wait / No Trade"
-
-t_col1, t_col2, t_col3, t_col4 = st.columns(4)
-t_col1.metric("Recommended Action", rec_side)
-t_col2.metric("Entry Premium", f"₹{round(entry_price, 2)}")
-t_col3.metric("Stop Loss (SL)", f"₹{round(max(0.5, entry_price - sl_points), 2)}", f"-₹{sl_points}")
-t_col4.metric("Target 1 / Target 2", f"₹{round(entry_price + t1_points, 2)} / ₹{round(entry_price + t2_points, 2)}", f"+₹{t1_points} / +₹{t2_points}")
-
-lot = asset_info["lot"]
-st.info(f"💼 **1 Lot ({lot} Qty) Risk/Reward:** अधिकतम जोखिम (SL): **₹{round(sl_points * lot, 2)}** | Target 1 लाभ: **₹{round(t1_points * lot, 2)}** | Target 2 लाभ: **₹{round(t2_points * lot, 2)}**")
-
-st.caption("⚠️ अस्वीकरण (Disclaimer): यह टूल केवल शैक्षिक और डेटा विश्लेषण के उद्देश्य से बनाया गया है। वास्तविक ट्रेड लेने से पहले अपने रिस्क मैनेजमेंट और वित्तीय सलाहकार की सलाह अवश्य लें।")
