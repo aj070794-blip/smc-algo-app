@@ -9,3 +9,5 @@ streamlit-autorefresh
 pandas
 plotly
 requests
+yfinance
+pytz
