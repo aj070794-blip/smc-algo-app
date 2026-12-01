@@ -9,13 +9,11 @@ import plotly.graph_objects as go
 from datetime import datetime, timedelta
 import requests
 
-# --- PAGE CONFIG ---
 st.set_page_config(
     page_title="THE TRADING WAVES - All NSE Stock & SMC Analyzer",
     layout="wide"
 )
 
-# --- LOAD ALL ANGEL ONE NSE STOCKS & INDICES ---
 @st.cache_data(ttl=86400)
 def load_all_nse_instruments():
     url = "https://angelbroking.com"
@@ -23,19 +21,16 @@ def load_all_nse_instruments():
         res = requests.get(url, timeout=45)
         data = res.json()
         df = pd.DataFrame(data)
-        
         nse_df = df[
             ((df['exch_seg'] == 'NSE') & (df['symbol'].str.endswith('-EQ', na=False))) |
             ((df['exch_seg'] == 'NSE') & (df['instrumenttype'] == 'AMXIDX'))
         ].copy()
-        
         instruments = {
             "Nifty 50": {"token": "99926000", "symbol": "Nifty 50", "lot": 65},
             "Nifty Bank": {"token": "99926009", "symbol": "Nifty Bank", "lot": 30},
             "Nifty Fin Service": {"token": "99926037", "symbol": "Nifty Fin Service", "lot": 60},
             "INDIA VIX": {"token": "99926017", "symbol": "INDIA VIX", "lot": 1},
         }
-        
         for _, row in nse_df.iterrows():
             clean_name = row['symbol'].replace('-EQ', '')
             display_label = f"{clean_name} ({row['name']})" if row['name'] and row['name'] != clean_name else clean_name
@@ -76,10 +71,8 @@ def get_auto_step(price, symbol_name):
 def calculate_greeks(S, K, T, r, sigma, option_type):
     if T <= 0 or sigma <= 0:
         return {"Price": 0.0, "Delta": 0.0, "Theta": 0.0, "Gamma": 0.0, "Vega": 0.0}
-    
     d1 = (np.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
     d2 = d1 - sigma * np.sqrt(T)
-    
     if option_type == "CE (Call)":
         price = S * norm.cdf(d1) - K * np.exp(-r * T) * norm.cdf(d2)
         delta = norm.cdf(d1)
@@ -88,10 +81,8 @@ def calculate_greeks(S, K, T, r, sigma, option_type):
         price = K * np.exp(-r * T) * norm.cdf(-d2) - S * norm.cdf(-d1)
         delta = norm.cdf(d1) - 1
         theta = (- (S * norm.pdf(d1) * sigma) / (2 * np.sqrt(T)) + r * K * np.exp(-r * T) * norm.cdf(-d2)) / 365.0
-        
     gamma = norm.pdf(d1) / (S * sigma * np.sqrt(T))
     vega = (S * norm.pdf(d1) * np.sqrt(T)) / 100.0
-    
     return {
         "Price": round(price, 2),
         "Delta": round(delta, 3),
@@ -100,10 +91,8 @@ def calculate_greeks(S, K, T, r, sigma, option_type):
         "Vega": round(vega, 2)
     }
 
-# --- LOAD ALL INSTRUMENTS ---
 SYMBOLS = load_all_nse_instruments()
 
-# --- SIDEBAR SETTINGS ---
 st.sidebar.header("🔍 Search Any NSE Stock / Index")
 st.sidebar.caption(f"कुल उपलब्ध स्टॉक्स व इंडेक्स: **{len(SYMBOLS)}**")
 
@@ -115,13 +104,10 @@ asset_choice = st.sidebar.selectbox(
 asset_info = SYMBOLS[asset_choice]
 
 timeframe = st.sidebar.selectbox("Chart Timeframe", ["FIFTEEN_MINUTE", "FIVE_MINUTE", "ONE_HOUR"], index=0)
-
-# Auto-Refresh अब डिफ़ॉल्ट रूप से OFF रहेगा ताकि मोबाइल पर स्क्रॉल करने में दिक्कत न हो
 auto_refresh = st.sidebar.toggle("🔄 Auto-Refresh Live Data (15s)", value=False)
 if auto_refresh:
     st_autorefresh(interval=15000, key="live_market_refresh")
 
-# --- AUTO LOGIN FROM SECRETS ---
 api_key = st.secrets.get("API_KEY", "")
 client_id = st.secrets.get("CLIENT_ID", "")
 pin = st.secrets.get("PIN", "")
@@ -160,7 +146,6 @@ if st.session_state['smart_obj'] is not None:
                 "low": float(q['low']),
                 "close": float(q['close'])
             }
-
         to_date = datetime.now()
         from_date = to_date - timedelta(days=5)
         hist_params = {
@@ -174,11 +159,9 @@ if st.session_state['smart_obj'] is not None:
         if hist_res['status'] and hist_res['data']:
             df_candles = pd.DataFrame(hist_res['data'], columns=["Time", "Open", "High", "Low", "Close", "Volume"])
             df_candles["Time"] = pd.to_datetime(df_candles["Time"])
-            
             recent_df = df_candles.tail(40)
             smc_resistance = round(recent_df["High"].max(), 2)
             smc_support = round(recent_df["Low"].min(), 2)
-            
             last_close = df_candles["Close"].iloc[-1]
             mid_point = (smc_resistance + smc_support) / 2
             if last_close > mid_point:
@@ -188,7 +171,6 @@ if st.session_state['smart_obj'] is not None:
     except Exception:
         st.session_state['smart_obj'] = None
 
-# --- MAIN HEADER & LIVE MARKET BAR ---
 st.title(f"🌊 THE TRADING WAVES - {asset_choice}")
 
 top_bar1, top_bar2 = st.columns([3, 1])
@@ -210,7 +192,6 @@ m3.metric("Day High", f"₹{m_data['high']}")
 m4.metric("Day Low", f"₹{m_data['low']}")
 m5.metric("Prev Close", f"₹{m_data['close']}")
 
-# --- DEFAULT CALCULATION VALUES ---
 spot_price = m_data['ltp']
 step = get_auto_step(spot_price, asset_choice)
 default_strike = int(round(spot_price / step) * step)
@@ -226,7 +207,6 @@ if 'put_chg_val' not in st.session_state:
 
 pcr_live = round(st.session_state['put_oi_val'] / st.session_state['call_oi_val'], 2) if st.session_state['call_oi_val'] > 0 else 0.0
 
-# --- SECTION 1 (TOP): AUTO BUY / SELL & TARGET ENGINE ---
 st.divider()
 st.header(f"🎯 1. {asset_choice} Live Buy / Sell Signal & Targets")
 
@@ -254,3 +234,12 @@ t1_points = round(entry_price * 0.30, 2)
 t2_points = round(entry_price * 0.50, 2)
 
 if bullish_score >= 3:
+    st.success(f"🚀 **SIGNAL: STRONG BUY {default_strike} CE** — OI डेटा और लाइव प्राइस एक्शन तेज़ी (Bullish) दिखा रहे हैं।")
+    rec_side = f"{default_strike} CE Buy"
+elif bullish_score <= -3:
+    st.error(f"📉 **SIGNAL: STRONG BUY {default_strike} PE** — OI डेटा और लाइव प्राइस एक्शन मंदी (Bearish) दिखा रहे हैं।")
+    rec_side = f"{default_strike} PE Buy"
+else:
+    st.warning("⚖️ **SIGNAL: NO CLEAR TREND (Sideways / Wait)** — डेटा न्यूट्रल है, ब्रेकआउट का इंतज़ार करें।")
+    rec_side = "Wait / No Trade"
+
