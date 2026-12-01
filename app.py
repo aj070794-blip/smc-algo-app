@@ -15,7 +15,7 @@ st.set_page_config(
     layout="wide"
 )
 
-# --- LOAD ALL ANGEL ONE NSE STOCKS & INDICES (CACHED FOR 24 HOURS) ---
+# --- LOAD ALL ANGEL ONE NSE STOCKS & INDICES ---
 @st.cache_data(ttl=86400)
 def load_all_nse_instruments():
     url = "https://angelbroking.com"
@@ -29,15 +29,12 @@ def load_all_nse_instruments():
             ((df['exch_seg'] == 'NSE') & (df['instrumenttype'] == 'AMXIDX'))
         ].copy()
         
-        instruments = {}
-        # सही लॉट साइज के साथ मुख्य इंडेक्स
-        priority = {
+        instruments = {
             "Nifty 50": {"token": "99926000", "symbol": "Nifty 50", "lot": 65},
             "Nifty Bank": {"token": "99926009", "symbol": "Nifty Bank", "lot": 30},
             "Nifty Fin Service": {"token": "99926037", "symbol": "Nifty Fin Service", "lot": 60},
             "INDIA VIX": {"token": "99926017", "symbol": "INDIA VIX", "lot": 1},
         }
-        instruments.update(priority)
         
         for _, row in nse_df.iterrows():
             clean_name = row['symbol'].replace('-EQ', '')
@@ -76,7 +73,6 @@ def get_auto_step(price, symbol_name):
     else:
         return 1
 
-# --- GREEKS & PRICING FUNCTION ---
 def calculate_greeks(S, K, T, r, sigma, option_type):
     if T <= 0 or sigma <= 0:
         return {"Price": 0.0, "Delta": 0.0, "Theta": 0.0, "Gamma": 0.0, "Vega": 0.0}
@@ -105,8 +101,7 @@ def calculate_greeks(S, K, T, r, sigma, option_type):
     }
 
 # --- LOAD ALL INSTRUMENTS ---
-with st.spinner("NSE के सभी स्टॉक्स और इंडेक्स लोड हो रहे हैं..."):
-    SYMBOLS = load_all_nse_instruments()
+SYMBOLS = load_all_nse_instruments()
 
 # --- SIDEBAR SETTINGS ---
 st.sidebar.header("🔍 Search Any NSE Stock / Index")
@@ -120,9 +115,11 @@ asset_choice = st.sidebar.selectbox(
 asset_info = SYMBOLS[asset_choice]
 
 timeframe = st.sidebar.selectbox("Chart Timeframe", ["FIFTEEN_MINUTE", "FIVE_MINUTE", "ONE_HOUR"], index=0)
-auto_refresh = st.sidebar.toggle("🔄 Auto-Refresh Live Data (10s)", value=True)
+
+# Auto-Refresh अब डिफ़ॉल्ट रूप से OFF रहेगा ताकि मोबाइल पर स्क्रॉल करने में दिक्कत न हो
+auto_refresh = st.sidebar.toggle("🔄 Auto-Refresh Live Data (15s)", value=False)
 if auto_refresh:
-    st_autorefresh(interval=10000, key="live_market_refresh")
+    st_autorefresh(interval=15000, key="live_market_refresh")
 
 # --- AUTO LOGIN FROM SECRETS ---
 api_key = st.secrets.get("API_KEY", "")
@@ -194,8 +191,13 @@ if st.session_state['smart_obj'] is not None:
 # --- MAIN HEADER & LIVE MARKET BAR ---
 st.title(f"🌊 THE TRADING WAVES - {asset_choice}")
 
-if st.session_state['smart_obj'] is not None:
-    st.success(f"🟢 AUTO-LIVE CONNECTED | Lot Size: **{asset_info['lot']}** | Auto-Refresh: **{'ON (10s)' if auto_refresh else 'OFF'}**")
+top_bar1, top_bar2 = st.columns([3, 1])
+with top_bar1:
+    if st.session_state['smart_obj'] is not None:
+        st.success(f"🟢 AUTO-LIVE CONNECTED | Lot Size: **{asset_info['lot']}**")
+with top_bar2:
+    if st.button("🔄 Refresh Price Now", use_container_width=True):
+        st.rerun()
 
 m_data = st.session_state['market_data']
 net_chg = round(m_data['ltp'] - m_data['close'], 2)
@@ -208,16 +210,11 @@ m3.metric("Day High", f"₹{m_data['high']}")
 m4.metric("Day Low", f"₹{m_data['low']}")
 m5.metric("Prev Close", f"₹{m_data['close']}")
 
-# --- DEFAULT CALCULATION VALUES FOR TOP SIGNAL ---
+# --- DEFAULT CALCULATION VALUES ---
 spot_price = m_data['ltp']
 step = get_auto_step(spot_price, asset_choice)
 default_strike = int(round(spot_price / step) * step)
 
-# --- SECTION 1 (TOP): AUTO BUY / SELL & TARGET ENGINE ---
-st.divider()
-st.header(f"🎯 1. {asset_choice} Live Buy / Sell Signal & Targets")
-
-# डिफ़ॉल्ट OI और Live Price Action के आधार पर तुरंत सिग्नल
 if 'call_oi_val' not in st.session_state:
     st.session_state['call_oi_val'] = 1500000
 if 'put_oi_val' not in st.session_state:
@@ -228,6 +225,10 @@ if 'put_chg_val' not in st.session_state:
     st.session_state['put_chg_val'] = 450000
 
 pcr_live = round(st.session_state['put_oi_val'] / st.session_state['call_oi_val'], 2) if st.session_state['call_oi_val'] > 0 else 0.0
+
+# --- SECTION 1 (TOP): AUTO BUY / SELL & TARGET ENGINE ---
+st.divider()
+st.header(f"🎯 1. {asset_choice} Live Buy / Sell Signal & Targets")
 
 bullish_score = 0
 if pcr_live >= 1.15:
@@ -245,8 +246,11 @@ if m_data['ltp'] > m_data['open'] and net_chg > 0:
 elif m_data['ltp'] < m_data['open'] and net_chg < 0:
     bullish_score -= 1
 
-# ATM ऑप्शन का फेयर प्रीमियम निकालना
 atm_greeks = calculate_greeks(spot_price, default_strike, 5 / 365.0, 0.07, 0.18, "CE (Call)" if bullish_score >= 0 else "PE (Put)")
 entry_price = atm_greeks["Price"] if atm_greeks["Price"] > 0 else 150.0
 
 sl_points = round(entry_price * 0.20, 2)
+t1_points = round(entry_price * 0.30, 2)
+t2_points = round(entry_price * 0.50, 2)
+
+if bullish_score >= 3:
