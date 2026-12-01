@@ -20,7 +20,7 @@ st.set_page_config(
 def load_all_nse_instruments():
     url = "https://angelbroking.com"
     try:
-        res = requests.get(url, timeout=15)
+        res = requests.get(url, timeout=45)
         data = res.json()
         df = pd.DataFrame(data)
         
