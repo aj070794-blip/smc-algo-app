@@ -1,3 +1,6 @@
 streamlit
+smartapi-python
+pyotp
 numpy
 scipy
+requests
